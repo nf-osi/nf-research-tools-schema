@@ -355,17 +355,50 @@ def _make_vendor_item_id(vendor_name: str, catalog_number: str) -> str:
     return str(uuid.uuid5(_PROJECT_NAMESPACE, key))
 
 
-_CELL_LINE_VARIANT_RE = re.compile(r"\s*\((?:pNF|MPNST)\)\s*$", re.IGNORECASE)
+# Trailing qualifiers that name a sample or model from the same patient, not
+# a different person: tumor-type variants of a cell line ("(PN)", "(pNF)",
+# "(MPNST)", "(cNF)") and PDX/xenograft host labels ("(PDX)", "(PDX, NSG)",
+# "(Xenograft)"). Stripping them keys the donor on the patient, so e.g.
+# JH-2-031 (MPNST), JH-2-031 (PN), JH-2-031 (PDX, NSG) and JH-2-031 (PDX, nude)
+# all share one donor row (nf-research-tools-schema#398).
+_DONOR_VARIANT_RE = re.compile(
+    r"\s*\((?:pNF|PN|cNF|MPNST|PDX[^)]*|Xenograft[^)]*)\)\s*$", re.IGNORECASE
+)
+
+
+# JHU NF1 biospecimen repository IDs: JH-<site>-<patient>[-<tumor letter>].
+# The letter marks a different tumor from the same patient (JH-2-009-d and
+# JH-2-009 are one person), so it is dropped from the donor key.
+_JHU_TUMOR_SUFFIX_RE = re.compile(r"^(JH-\d+-\d+)-[A-Za-z]$", re.IGNORECASE)
 
 
 def _donor_key(name: str) -> str:
-    """Strip cell-line variant suffixes so pNF/MPNST variants share one donor."""
-    return _CELL_LINE_VARIANT_RE.sub("", name).strip()
+    """Patient-level donor key: the resource name minus sample/host qualifiers."""
+    key = _DONOR_VARIANT_RE.sub("", name or "").strip()
+    return _JHU_TUMOR_SUFFIX_RE.sub(r"\1", key)
 
 
-def _make_donor_id(resource_name: str) -> str:
-    """Deterministic UUID5 for a donor record (one per resource)."""
-    return str(uuid.uuid5(_PROJECT_NAMESPACE, f"donor:{_normalize_name(resource_name)}"))
+def _make_donor_id(donor_key: str) -> str:
+    """Deterministic UUID5 for a donor record, keyed on the patient (see _donor_key)."""
+    return str(uuid.uuid5(_PROJECT_NAMESPACE, f"donor:{_normalize_name(donor_key)}"))
+
+
+def _donor_id_for(d: dict, resource_name: str, species: str) -> str:
+    """donorId for a human-derived resource (cell line, PDM).
+
+    Order: an explicit existing ``donorId`` in the submission JSON (reuse a
+    donor already in syn26486829), then an explicit ``patientId`` (for names
+    that don't carry the patient ID, or when two differently named resources
+    come from one patient), then the resource name with sample/host
+    qualifiers stripped. Blank when there's no species (no donor row is made).
+    """
+    if not species:
+        return ""
+    explicit = _get(d, "basicInfo.donorId", "donorId")
+    if explicit:
+        return str(explicit).strip()
+    patient = _get(d, "basicInfo.patientId", "patientId")
+    return _make_donor_id(str(patient).strip() if patient else _donor_key(resource_name))
 
 
 
@@ -524,7 +557,8 @@ def _build_cell_line(d: dict) -> dict:
     bi = d.get("basicInfo", {})
     tissue = _get(d, "tissue")
     resource_name = _get(d, "basicInfo.cellLineName", "cellLineName")
-    species = _get(d, "basicInfo.species", "species")
+    species_raw = _get(d, "basicInfo.species", "species")
+    species = _SPECIES_MAP.get(species_raw, species_raw)
     disease_raw = _get(d, "cellLineGeneticDisorder")
     return {
         "resourceId": "",
@@ -533,7 +567,7 @@ def _build_cell_line(d: dict) -> dict:
         "manifestation": _get(d, "cellLineManifestation"),
         "geneticDisorder": _map_genetic_disorder(disease_raw),
         "cellLineCategory": _get(d, "category", "cellLineCategory"),
-        "donorId": _make_donor_id(_donor_key(resource_name)) if species else "",
+        "donorId": _donor_id_for(d, resource_name, species),
         "originYear": _get(d, "originYear"),
         "strProfile": _get(d, "strProfile"),
         "resistance": _get(d, "resistance"),
@@ -772,10 +806,11 @@ def _build_patient_derived_model(d: dict) -> dict:
     # PDX and 3D culture variants of the same base name are distinct resources;
     # append the model type so every downstream key (dedup, ID, lookup) is unique.
     unique_name = f"{resource_name} ({name_suffix})" if name_suffix else resource_name
-    species = _get(bi, "species")
+    species_raw = _get(bi, "species")
+    species = _SPECIES_MAP.get(species_raw, species_raw)
     return {
         "resourceId": "",
-        "donorId": _make_donor_id(resource_name) if species else "",
+        "donorId": _donor_id_for(d, resource_name, species),
         "modelType": model_type,
         "patientDiagnosis": _get(bi, "patientDiagnosis"),
         "hostStrain": _get(bi, "hostStrain"),
