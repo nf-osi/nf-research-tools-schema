@@ -366,9 +366,16 @@ _DONOR_VARIANT_RE = re.compile(
 )
 
 
+# JHU NF1 biospecimen repository IDs: JH-<site>-<patient>[-<tumor letter>].
+# The letter marks a different tumor from the same patient (JH-2-009-d and
+# JH-2-009 are one person), so it is dropped from the donor key.
+_JHU_TUMOR_SUFFIX_RE = re.compile(r"^(JH-\d+-\d+)-[A-Za-z]$", re.IGNORECASE)
+
+
 def _donor_key(name: str) -> str:
     """Patient-level donor key: the resource name minus sample/host qualifiers."""
-    return _DONOR_VARIANT_RE.sub("", name or "").strip()
+    key = _DONOR_VARIANT_RE.sub("", name or "").strip()
+    return _JHU_TUMOR_SUFFIX_RE.sub(r"\1", key)
 
 
 def _make_donor_id(donor_key: str) -> str:

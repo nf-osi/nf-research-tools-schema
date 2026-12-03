@@ -43,13 +43,21 @@ def test_donor_key_strips_sample_and_host_qualifiers():
         assert cas._make_donor_id(cas._donor_key(name)) == JH_2_031_DONOR, name
 
 
-def test_donor_key_keeps_other_parentheticals_and_letter_suffixes():
+def test_donor_key_keeps_other_parentheticals_and_non_jhu_suffixes():
     # Not a sample/host qualifier: must not be stripped.
     assert cas._donor_key("Human Schwann cells (HSC; ScienCell, CA)") == \
         "Human Schwann cells (HSC; ScienCell, CA)"
-    # Letter-suffixed JHU IDs may be a different specimen; only an explicit
-    # patientId should fold them into another patient's donor.
-    assert cas._donor_key("JH-2-009-d") == "JH-2-009-d"
+    # Other hyphen-letter endings are not JHU tumor suffixes.
+    assert cas._donor_key("Res259 MTAP-KO") == "Res259 MTAP-KO"
+    assert cas._donor_key("ST88-14") == "ST88-14"
+
+
+def test_jhu_tumor_letter_suffix_is_same_patient():
+    # The letter marks a different tumor from the same patient.
+    for name in ["JH-2-009-d", "JH-2-009", "JH-2-009 (PDX)", "jh-2-009-D"]:
+        assert cas._donor_key(name).upper() == "JH-2-009", name
+    assert cas._donor_key("JH-2-242-a (PDX, nude)") == "JH-2-242"
+    assert cas._donor_key("JH-2-055-b (PDX)") == "JH-2-055"
 
 
 def _cell_line(name, **extra):
@@ -72,7 +80,7 @@ def test_cell_lines_and_pdms_from_one_patient_share_a_donor():
 
 
 def test_explicit_patient_id_and_donor_id_override_name():
-    by_patient = cas._build_cell_line(_cell_line("JH-2-009-d", patientId="JH-2-009"))
+    by_patient = cas._build_cell_line(_cell_line("Some Line", patientId="JH-2-009"))
     assert by_patient["donorId"] == cas._make_donor_id("JH-2-009")
 
     existing = "11111111-2222-5333-8444-555555555555"
