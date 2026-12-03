@@ -693,8 +693,8 @@ Examples:
             print(f"\n   {file}:")
             for error in errors:
                 print(f"      - {error}")
-        print("\n❌ Some files failed validation and were skipped")
-        print("   Fix the errors above before uploading to Synapse")
+        print("\n⚠️  Validation warnings only — upload is not blocked by these")
+        print("   (rows with blank required fields are still uploaded; fill them in Synapse)")
         return
     elif args.validate:
         print("\n✅ All files passed validation")

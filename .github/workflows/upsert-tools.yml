@@ -301,9 +301,12 @@ jobs:
         env:
           SYNAPSE_AUTH_TOKEN: ${{ secrets.SYNAPSE_AUTH_TOKEN }}
         run: |
+          # syn51730943 is a materialized view; after #387 it took longer than
+          # 5 x 60s to show new rows, so nothing was cleaned up. Wait up to ~20 min.
           python tool_coverage/scripts/cleanup_upserted_submissions.py \
             --files-list changed_json_files.txt \
-            --report cleanup_report.md
+            --report cleanup_report.md \
+            --retries 11 --retry-wait 120
 
       - name: Open cleanup PR
         if: steps.cleanup.outputs.deleted_count != '' && steps.cleanup.outputs.deleted_count != '0'

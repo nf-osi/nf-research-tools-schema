@@ -488,7 +488,12 @@ jobs:
           python tool_coverage/scripts/format_mining_as_submissions.py \
             --csv-dir tool_coverage/outputs \
             --output-dir submissions
-          NEW_COUNT=$(find submissions -name "*.json" -not -path "*/observations/*" | wc -l | tr -d ' ')
+          # Count only the files this run wrote or changed (untracked + modified).
+          # submissions/ can still hold JSONs from earlier PRs that are waiting on
+          # their post-upsert cleanup; those are not this run's submissions.
+          git ls-files -z --others --modified --exclude-standard -- 'submissions/*.json' \
+            | tr '\0' '\n' | grep -v '/observations/' | sort -u > new_submission_files.txt || true
+          NEW_COUNT=$(grep -c . new_submission_files.txt || true)
           echo "new_count=${NEW_COUNT}" >> $GITHUB_OUTPUT
           echo "✅ ${NEW_COUNT} submission JSON files written"
 
@@ -513,10 +518,8 @@ jobs:
         env:
           SCICRUNCH_API_KEY: ${{ secrets.SCICRUNCH_API_KEY }}
         run: |
-          # Only the files this run wrote or changed (untracked + modified), not
-          # submissions already sitting in the workspace from earlier PRs.
-          git ls-files -z --others --modified --exclude-standard -- 'submissions/*.json' \
-            | tr '\0' '\n' | grep -v '/observations/' | sort -u > new_submission_files.txt || true
+          # new_submission_files.txt (written by format_submissions) lists only
+          # the files this run wrote or changed.
           echo "$(wc -l < new_submission_files.txt | tr -d ' ') submission file(s) to check"
           python tool_coverage/scripts/lookup_rrids.py \
             --files-list new_submission_files.txt \
@@ -534,11 +537,15 @@ jobs:
           python3 <<'PYEOF'
           import json, os, pathlib, collections
 
-          submissions_dir = pathlib.Path("submissions")
           results = collections.defaultdict(list)
 
-          for f in sorted(submissions_dir.glob("*/*.json")):
-              if "observations" in f.parts:
+          # Only this run's files (see format_submissions), not leftovers from
+          # earlier PRs still on main.
+          new_files = pathlib.Path("new_submission_files.txt")
+          paths = [pathlib.Path(l.strip()) for l in new_files.read_text().splitlines() if l.strip()] \
+              if new_files.exists() else []
+          for f in sorted(paths):
+              if "observations" in f.parts or not f.exists():
                   continue
               try:
                   d = json.loads(f.read_text())
