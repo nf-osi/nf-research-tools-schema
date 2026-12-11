@@ -29,6 +29,8 @@ import pandas as pd
 TABLE_ID = "syn73709226"
 EXPECTED_CHECKS = 11  # boolean checks behind repo-almanack-score at the time the cutoffs were set
 STATUS_REMOTE_MISSING = "ok: remote metrics missing, score understated"
+RESULT_COLUMNS = ["CloneRepository", "CheckReadme", "CheckDependencies", "CheckTests",
+                  "almanack_score", "checks_passed", "checks_total"]
 GITHUB_RE = re.compile(r"github\.com[:/]([^/\s]+)/([^/\s#?]+?)(?:\.git)?(?:/.*)?$")
 
 # Scalar metrics surfaced in the summary CSV (full results are kept in the JSON files).
@@ -178,6 +180,8 @@ def main():
         shutil.rmtree(workdir, ignore_errors=True)
 
     df = pd.DataFrame(rows)
+    # A run where nothing was scoreable (all skipped/errored) has none of the result columns.
+    df = df.reindex(columns=[*df.columns, *(c for c in RESULT_COLUMNS if c not in df.columns)])
     df.to_csv(outdir / "almanack_scores.csv", index=False)
     # Publishable rows in CCKP's toolkit-table format (syn68561794), reliable scores only.
     ok = df[df["status"] == "ok"]

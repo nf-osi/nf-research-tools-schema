@@ -96,3 +96,105 @@ def test_read_scores_csv_refuses_rows_without_resource_id(tmp_path):
         publish.read_scores_csv(f)
     _rows("a", "b").to_csv(f, index=False)
     assert list(publish.read_scores_csv(f).resourceId) == ["a", "b"]
+
+
+# --- publish_almanack_scores.py write logic, against a fake Synapse client (no network) ---
+
+class _FakeSyn:
+    def __init__(self, existing, fail_snapshot=False):
+        self.existing, self.fail_snapshot, self.calls = existing, fail_snapshot, []
+
+    def tableQuery(self, q):
+        self.calls.append("query")
+        return type("R", (), {"asDataFrame": lambda _s: self.existing.copy()})()
+
+    def create_snapshot_version(self, table_id, comment=None):
+        self.calls.append("snapshot")
+        if self.fail_snapshot:
+            raise RuntimeError("snapshot failed")
+
+    def delete(self, _result):
+        self.calls.append("delete")
+
+    def store(self, obj):
+        self.calls.append("store")
+        self.stored = obj
+
+
+@pytest.fixture
+def fake_synapseclient(monkeypatch):
+    import types
+    mod = types.SimpleNamespace(Table=lambda table_id, df: types.SimpleNamespace(table_id=table_id, df=df))
+    monkeypatch.setitem(sys.modules, "synapseclient", mod)
+    monkeypatch.setattr(publish, "SCORES_TABLE_ID", "syn1")
+
+
+def _write_csv(tmp_path, df, retain=()):
+    f = tmp_path / "scores_to_publish.csv"
+    df.to_csv(f, index=False)
+    pd.DataFrame({"resourceId": list(retain)}).to_csv(tmp_path / "retain_previous.csv", index=False)
+    return f
+
+
+def test_update_order_is_snapshot_delete_write_snapshot(fake_synapseclient, tmp_path):
+    syn = _FakeSyn(_rows("old"))
+    publish.update(syn, _write_csv(tmp_path, _rows("a", "b")), apply=True)
+    assert syn.calls == ["query", "snapshot", "query", "delete", "store", "snapshot"]
+    assert syn.stored.table_id == "syn1" and list(syn.stored.df.resourceId) == ["a", "b"]
+
+
+def test_update_dry_run_writes_nothing(fake_synapseclient, tmp_path):
+    syn = _FakeSyn(_rows("old"))
+    publish.update(syn, _write_csv(tmp_path, _rows("a")), apply=False)
+    assert syn.calls == ["query"]
+
+
+def test_update_does_not_delete_if_first_snapshot_fails(fake_synapseclient, tmp_path):
+    syn = _FakeSyn(_rows("old"), fail_snapshot=True)
+    with pytest.raises(RuntimeError):
+        publish.update(syn, _write_csv(tmp_path, _rows("a")), apply=True)
+    assert "delete" not in syn.calls and "store" not in syn.calls
+
+
+def test_update_keeps_previous_row_for_throttled_tool(fake_synapseclient, tmp_path):
+    syn = _FakeSyn(_rows("a", "b"))
+    publish.update(syn, _write_csv(tmp_path, _rows("a"), retain=["b"]), apply=True)
+    assert sorted(syn.stored.df.resourceId) == ["a", "b"]
+
+
+def test_update_refuses_to_empty_a_populated_table(fake_synapseclient, tmp_path):
+    syn = _FakeSyn(_rows("old"))
+    with pytest.raises(SystemExit, match="zero rows"):
+        publish.update(syn, _write_csv(tmp_path, _rows()), apply=True)
+    assert "delete" not in syn.calls
+
+
+def test_update_requires_bootstrapped_table_id(fake_synapseclient, monkeypatch, tmp_path):
+    monkeypatch.setattr(publish, "SCORES_TABLE_ID", None)
+    with pytest.raises(SystemExit, match="--bootstrap"):
+        publish.update(_FakeSyn(_rows()), _write_csv(tmp_path, _rows("a")), apply=True)
+
+
+@pytest.mark.parametrize("taken", [publish.SCORES_TABLE_NAME, publish.METRICS_TABLE_NAME])
+def test_bootstrap_refuses_if_either_table_exists(fake_synapseclient, monkeypatch, taken):
+    monkeypatch.setattr(publish, "find_table", lambda syn, name: "syn9" if name == taken else None)
+    syn = _FakeSyn(_rows())
+    with pytest.raises(SystemExit, match="Refusing to bootstrap"):
+        publish.bootstrap(syn, apply=True)
+    assert "store" not in syn.calls
+
+
+def test_bootstrap_dry_run_creates_nothing(fake_synapseclient, monkeypatch):
+    monkeypatch.setattr(publish, "find_table", lambda syn, name: None)
+    syn = _FakeSyn(_rows())
+    publish.bootstrap(syn, apply=False)
+    assert "store" not in syn.calls
+
+
+def test_compute_with_nothing_scoreable_writes_empty_outputs(tmp_path, monkeypatch):
+    out = tmp_path / "out"
+    monkeypatch.setattr(sys, "argv", ["x", "--urls", "https://gitlab.com/x/y", "--out", str(out)])
+    scores.main()
+    assert list(pd.read_csv(out / "scores_to_publish.csv").columns) == publish.SCORES_NAMES
+    assert len(pd.read_csv(out / "scores_to_publish.csv")) == 0
+    assert len(pd.read_csv(out / "retain_previous.csv")) == 0
