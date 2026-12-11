@@ -28,7 +28,10 @@ python scripts/compute_almanack_scores.py --from-synapse --out out/
 # or arbitrary repos
 python scripts/compute_almanack_scores.py --urls https://github.com/icbi-lab/infercnvpy --out out/
 ```
-Only tools with a GitHub `sourceRepository` are scored; others are skipped. Outputs in `out/`:
+Only tools with a GitHub `sourceRepository` are scored; others are skipped. A snapshot of the publishable
+table generated from `syn73709226` on 2026-12-10 is in
+[`examples/computational_tool_scores_snapshot.csv`](examples/computational_tool_scores_snapshot.csv) for review; it is
+not kept up to date, so regenerate it with the command above. Outputs in `out/`:
 
 | File | Contents |
 |---|---|
