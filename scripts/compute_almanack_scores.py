@@ -127,7 +127,8 @@ def run_one(tool, url, workdir, outdir, resource_id=None, resource_name=None):
         return row
     dest = Path(workdir) / f"{gh[0]}__{gh[1]}"
     try:
-        # Depth is deliberately not 1: commit-history metrics need more than the tip.
+        # Depth is deliberately not 1, but 500 undercounts commits/days of development on longer
+        # histories. Only the summary columns use those, not the 11 checks behind the score.
         subprocess.run(
             ["git", "clone", "-q", "--depth", "500", f"https://github.com/{gh[0]}/{gh[1]}", str(dest)],
             check=True, capture_output=True, text=True, timeout=300,
@@ -136,7 +137,7 @@ def run_one(tool, url, workdir, outdir, resource_id=None, resource_name=None):
     except Exception as e:  # keep going: one bad repo shouldn't stop a batch
         row["status"] = f"error: {str(e)[:200]}"
         return row
-    (outdir / f"{gh[1]}_almanack.json").write_text(json.dumps(result, indent=1, default=str))
+    (outdir / f"{gh[0]}__{gh[1]}_almanack.json").write_text(json.dumps(result, indent=1, default=str))
     score = metrics.get("repo-almanack-score") or {}
     row.update(repo_checks(dest))
     row.update(

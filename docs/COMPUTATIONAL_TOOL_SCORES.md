@@ -51,7 +51,7 @@ not kept up to date, so regenerate it with the command above. Outputs in `out/`:
 | File | Contents |
 |---|---|
 | `almanack_scores.csv` | One row per tool: status, composite score, checks passed/total, summary metrics, the four binary checks |
-| `<repo>_almanack.json` | Full raw Almanack output per tool |
+| `<owner>__<repo>_almanack.json` | Full raw Almanack output per tool (owner included so same-named repos can't collide) |
 | `scores_to_publish.csv` | Publishable rows in CCKP's table format plus `resourceId`/`resourceName` (below) |
 | `retain_previous.csv` | `resourceId`s whose remote metrics came back empty this run; publishing keeps their previous row |
 
@@ -79,6 +79,11 @@ rather than a column.
 Differences from CCKP to confirm with them:
 - Descriptor cutoffs are inferred from CCKP's published data; no tool has reached Stable, so 11/11 is assumed.
 - `CheckReadme` is README presence; CCKP derives it from a JOSS README analysis. No JOSS score is produced here.
+
+### Clone depth
+Repos are cloned with `--depth 500`, so `repo-commits` and `repo-days-of-development` in `almanack_scores.csv` are
+undercounted for repos with longer histories. They only feed those summary columns: none of the 11 checks behind
+`repo-almanack-score` use commit history, so the score, descriptor and published table are unaffected.
 
 ### Known issue: scores depend on ecosyste.ms
 The Almanack fetches stars, forks, license and language from ecosyste.ms. When it returns HTTP 429 those metrics
