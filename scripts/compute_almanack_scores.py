@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Prototype: compute Software Gardening Almanack scores for NF computational tools.
+"""Compute Software Gardening Almanack scores for NF computational tools.
 
-Read-only against Synapse: pulls softwareName/sourceRepository from the Computational
-Tool table, shallow-clones each GitHub repo, runs almanack.table(), and writes a flat
-CSV (+ per-tool raw JSON). Nothing is written back to Synapse.
+Read-only against Synapse: pulls resourceId/resourceName/softwareName/sourceRepository
+from the Computational Tool table, shallow-clones each GitHub repo, runs
+almanack.table(), and writes flat CSVs (+ per-tool raw JSON). Nothing is written back to
+Synapse; publish_almanack_scores.py does that.
 
 Needs Python <3.14 and `pip install git+https://github.com/software-gardening/almanack.git`
 (the PyPI release is a 0.0.1 placeholder without `table`). Export GITHUB_TOKEN to avoid
@@ -20,11 +21,14 @@ import shutil
 import subprocess
 import tempfile
 import time
+import warnings
 from pathlib import Path
 
 import pandas as pd
 
 TABLE_ID = "syn73709226"
+EXPECTED_CHECKS = 11  # boolean checks behind repo-almanack-score at the time the cutoffs were set
+STATUS_REMOTE_MISSING = "ok: remote metrics missing, score understated"
 GITHUB_RE = re.compile(r"github\.com[:/]([^/\s]+)/([^/\s#?]+?)(?:\.git)?(?:/.*)?$")
 
 # Scalar metrics surfaced in the summary CSV (full results are kept in the JSON files).
@@ -45,7 +49,7 @@ def tools_from_synapse(table_id):
     syn = synapseclient.Synapse()
     syn.login(silent=True)
     df = syn.tableQuery(
-        f"SELECT softwareName, sourceRepository FROM {table_id}"
+        f"SELECT resourceId, resourceName, softwareName, sourceRepository FROM {table_id}"
     ).asDataFrame()
     return df.rename(columns={"softwareName": "tool", "sourceRepository": "url"})
 
@@ -63,12 +67,21 @@ DEP_FILES = [
 ]
 
 
-def descriptor(score):
-    """Sustainability Index label. shortcut: cutoffs inferred from CCKP's published table
-    (Foundational <=5/11, Developing 6-7/11, Maturing 8-10/11); Stable (11/11) never observed.
-    Confirm with the CCKP team."""
-    n = round(score * 11)
-    return "Foundational" if n <= 5 else "Developing" if n <= 7 else "Maturing" if n <= 10 else "Stable"
+def descriptor(checks_passed, checks_total):
+    """Sustainability Index label from the share of Almanack checks passed.
+
+    Cutoffs are fractions of 11 (Foundational <=5/11, Developing 6-7/11, Maturing 8-10/11, Stable
+    above), inferred from CCKP's published table; Stable (11/11) has never been observed. Confirm
+    with the CCKP team. Uses the Almanack's own denominator and warns if it is no longer 11, since
+    a release that adds or drops a check shifts what each cutoff means.
+    """
+    if checks_total != EXPECTED_CHECKS:
+        warnings.warn(
+            f"Almanack reported {checks_total} checks, not {EXPECTED_CHECKS}; "
+            "Sustainability Index cutoffs may need revisiting"
+        )
+    f = checks_passed / checks_total
+    return "Foundational" if f <= 5 / 11 else "Developing" if f <= 7 / 11 else "Maturing" if f <= 10 / 11 else "Stable"
 
 
 def repo_checks(repo):
@@ -105,9 +118,10 @@ def table_with_retry(repo_path, tries=3, wait=30):
         time.sleep(wait)
 
 
-def run_one(tool, url, workdir, outdir):
+def run_one(tool, url, workdir, outdir, resource_id=None, resource_name=None):
     gh = parse_github(url)
-    row = {"tool": tool, "sourceRepository": url, "status": None}
+    row = {"resourceId": resource_id, "resourceName": resource_name, "tool": tool,
+           "sourceRepository": url, "status": None}
     if not gh:
         row["status"] = "skipped: no GitHub repo URL"
         return row
@@ -126,7 +140,7 @@ def run_one(tool, url, workdir, outdir):
     score = metrics.get("repo-almanack-score") or {}
     row.update(repo_checks(dest))
     row.update(
-        status="ok" if remote_ok else "ok: remote metrics missing, score understated",
+        status="ok" if remote_ok else STATUS_REMOTE_MISSING,
         remote_metrics_ok=remote_ok,
         almanack_version=metrics.get("almanack-version"),
         almanack_score=score.get("almanack-score"),
@@ -150,13 +164,15 @@ def main():
     outdir.mkdir(parents=True, exist_ok=True)
     if args.urls:
         urls = args.urls.split(",")
-        tools = pd.DataFrame({"tool": [u.rstrip("/").split("/")[-1] for u in urls], "url": urls})
+        tools = pd.DataFrame({"resourceId": None, "resourceName": None,
+                              "tool": [u.rstrip("/").split("/")[-1] for u in urls], "url": urls})
     else:
         tools = tools_from_synapse(args.from_synapse)
 
     workdir = tempfile.mkdtemp(prefix="almanack_")
     try:
-        rows = [run_one(r.tool, r.url, workdir, outdir) for r in tools.itertuples()]
+        rows = [run_one(r.tool, r.url, workdir, outdir, r.resourceId, r.resourceName)
+                for r in tools.itertuples()]
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
 
@@ -165,15 +181,20 @@ def main():
     # Publishable rows in CCKP's toolkit-table format (syn68561794), reliable scores only.
     ok = df[df["status"] == "ok"]
     pub = pd.DataFrame({
+        "resourceId": ok["resourceId"],
+        "resourceName": ok["resourceName"],
         "toolName": ok["tool"],
         "CloneRepository": ok["CloneRepository"],
         "CheckReadme": ok["CheckReadme"],
         "CheckDependencies": ok["CheckDependencies"],
         "CheckTests": ok["CheckTests"],
         "AlmanackScore": ok["almanack_score"].round(4).astype(str),
-        "AlmanackScoreDescriptor": ok["almanack_score"].map(descriptor),
+        "AlmanackScoreDescriptor": [descriptor(p, t) for p, t in zip(ok["checks_passed"], ok["checks_total"])],
     })
     pub.to_csv(outdir / "scores_to_publish.csv", index=False)
+    # Tools throttled this run: publish keeps their previous row instead of dropping the scorecard.
+    df.loc[df["status"] == STATUS_REMOTE_MISSING, ["resourceId"]].to_csv(
+        outdir / "retain_previous.csv", index=False)
     print(df[["tool", "status", "almanack_score", "checks_passed", "checks_total"]].to_string(index=False))
 
 

@@ -63,13 +63,18 @@ This directory contains scripts for workflow automation and data management.
 
 **`compute_almanack_scores.py`**
 - Runs the [Software Gardening Almanack](https://github.com/software-gardening/almanack) on each computational
-  tool's GitHub repo (from `syn73709226` or `--urls`) and writes a CCKP-format table: Sustainability Index
-  (Foundational/Developing/Maturing/Stable), plus binary clone/README/dependency/test checks
+  tool's GitHub repo (from `syn73709226` or `--urls`) and writes a CCKP-format table keyed by `resourceId`:
+  Sustainability Index (Foundational/Developing/Maturing/Stable), plus binary clone/README/dependency/test checks
 - Read-only against Synapse; needs Python <3.14 and the Almanack installed from GitHub
 
 **`publish_almanack_scores.py`**
-- Creates two NEW Synapse tables (scores + a copy of CCKP's label/tooltip text) from the computed CSV
-- Dry run by default; `--parent <id> --create` writes. Never modifies existing tables
+- `--bootstrap` (one-off) creates `ToolSustainabilityScores` and `ToolSustainabilityMetricsConfig` under
+  `syn26338068`; refuses if either exists
+- Each run replaces the rows in `ToolSustainabilityScores` only (snapshot, delete, write, snapshot); tools that
+  were rate-limited keep their previous row. The Metrics Config table is never touched
+- Dry run by default; `--apply` writes
+
+**Used by**: `score-computational-tools.yml` workflow
 
 **Documentation**: See [`docs/COMPUTATIONAL_TOOL_SCORES.md`](../docs/COMPUTATIONAL_TOOL_SCORES.md)
 

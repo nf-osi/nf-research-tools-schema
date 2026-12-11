@@ -5,11 +5,26 @@ and publishes them in the same format the Cancer Complexity Knowledge Portal (CC
 Sustainability Index, four binary checks, and a link to a full report. Tracked in
 [#330](https://github.com/nf-osi/nf-research-tools-schema/issues/330).
 
-Two scripts:
+Two scripts and a workflow:
 - `scripts/compute_almanack_scores.py` reads tool repos, runs the Almanack, writes CSVs. Read-only against Synapse.
-- `scripts/publish_almanack_scores.py` creates two new Synapse tables from the results. Dry run by default.
+- `scripts/publish_almanack_scores.py` replaces the rows in the scores table. Dry run by default. A one-off
+  `--bootstrap` creates the two tables.
+- `.github/workflows/score-computational-tools.yml` runs both (see [Workflow](#workflow)).
 
 The Computational Tool table (`syn73709226`) is only read, never written.
+
+## Synapse tables
+Both live in NF Research Tools Central (`syn26338068`), alongside `ToolCompletenessScores`:
+
+| Table | Written by | Contents |
+|---|---|---|
+| `ToolSustainabilityScores` | Every run replaces its rows | One row per scored tool (below) |
+| `ToolSustainabilityMetricsConfig` | Bootstrap only | Our own copy of CCKP's label/tooltip text table (`syn68722545`); after bootstrap it is ours to edit in Synapse and runs never touch it |
+
+Table ids: `ToolSustainabilityScores` = _set after bootstrap_, `ToolSustainabilityMetricsConfig` = _set after
+bootstrap_ (hardcoded as `SCORES_TABLE_ID` / `METRICS_TABLE_ID` in `publish_almanack_scores.py`, the same way
+`tool_scoring.py` hardcodes `syn71218777`). These are standalone tables, not inputs to the FinalMV
+(`syn51730943`).
 
 ## Setup
 The Almanack requires Python >=3.10,<3.14. The PyPI `almanack` release is a placeholder without
@@ -29,7 +44,7 @@ python scripts/compute_almanack_scores.py --from-synapse --out out/
 python scripts/compute_almanack_scores.py --urls https://github.com/icbi-lab/infercnvpy --out out/
 ```
 Only tools with a GitHub `sourceRepository` are scored; others are skipped. A snapshot of the publishable
-table generated from `syn73709226` on 2026-12-10 is in
+table generated from `syn73709226` is in
 [`examples/computational_tool_scores_snapshot.csv`](examples/computational_tool_scores_snapshot.csv) for review; it is
 not kept up to date, so regenerate it with the command above. Outputs in `out/`:
 
@@ -37,17 +52,20 @@ not kept up to date, so regenerate it with the command above. Outputs in `out/`:
 |---|---|
 | `almanack_scores.csv` | One row per tool: status, composite score, checks passed/total, summary metrics, the four binary checks |
 | `<repo>_almanack.json` | Full raw Almanack output per tool |
-| `scores_to_publish.csv` | Publishable rows in CCKP's table format (below) |
+| `scores_to_publish.csv` | Publishable rows in CCKP's table format plus `resourceId`/`resourceName` (below) |
+| `retain_previous.csv` | `resourceId`s whose remote metrics came back empty this run; publishing keeps their previous row |
 
 ## What gets published
-`scores_to_publish.csv` matches CCKP's toolkit table (`syn68561794`), so CCKP's `SustainabilityScorecard`
-component can be reused as is:
+`scores_to_publish.csv` matches CCKP's toolkit table (`syn68561794`) plus `resourceId` and `resourceName`, so
+CCKP's `SustainabilityScorecard` component can be reused with a different filter column:
 
 | Column | Meaning |
 |---|---|
-| `toolName` | Tool name |
+| `resourceId` | Tool id; NF tool pages are keyed by `resourceId`, so the portal filters on this |
+| `resourceName` | Tool name as shown in NF Tools Central |
+| `toolName` | `softwareName` from the Computational Tool table (can differ from `resourceName`, e.g. "Central AI-enabled Volumetric Service for NF1" vs "CAVS-NF1") |
 | `AlmanackScore` | Almanack composite, 0-1 (fraction of its 11 boolean checks passed), 4 decimal places |
-| `AlmanackScoreDescriptor` | Sustainability Index: Foundational (<=5/11), Developing (6-7), Maturing (8-10), Stable (11) |
+| `AlmanackScoreDescriptor` | Sustainability Index: Foundational (<=5/11), Developing (6-7), Maturing (8-10), Stable (11). Computed from the Almanack's own `checks_passed / checks_total`; a warning is logged if `checks_total` is not 11, since a release that adds or drops a check shifts the cutoffs |
 | `CloneRepository` | Repo cloned successfully |
 | `CheckReadme` | Root-level README present |
 | `CheckDependencies` | Recognized dependency file at the repo root (requirements*, pyproject.toml, setup.py, Pipfile, package.json, pom.xml, build.gradle, DESCRIPTION, renv.lock, Cargo.toml, Gemfile, go.mod, ...) |
@@ -66,23 +84,42 @@ Differences from CCKP to confirm with them:
 The Almanack fetches stars, forks, license and language from ecosyste.ms. When it returns HTTP 429 those metrics
 silently come back empty and the score drops (the same repo has scored 6/11, then 4/11). The script retries up to
 3 times, sets `remote_metrics_ok`, and marks affected rows in `status`. Those rows are excluded from
-`scores_to_publish.csv`; rerun later to pick them up. This is not caused by `GITHUB_TOKEN`.
+`scores_to_publish.csv` and listed in `retain_previous.csv`. Because each publish replaces all rows, publishing
+keeps the previous row for those tools, so a rate-limited run never drops a scorecard. A tool with no previous
+row simply has none until a later run succeeds. This is not caused by `GITHUB_TOKEN`.
 
 ## 2. Publish to Synapse
-```bash
-# dry run: prints schemas and rows, writes nothing
-python scripts/publish_almanack_scores.py out/scores_to_publish.csv
-# create the tables
-python scripts/publish_almanack_scores.py out/scores_to_publish.csv --parent <project-or-folder-id> --create
-```
-Creates two new tables under the parent you give (the parent is still to be decided):
-1. `NF Tools Sustainability - Scores`: the rows from `scores_to_publish.csv`.
-2. `NF Tools Sustainability - Metrics Config`: a copy of CCKP's label and tooltip text table (`syn68722545`).
+Everything is a dry run unless `--apply` is passed.
 
-`--create` requires `--parent`. Both tables are new; existing tables are never modified.
+**One-off bootstrap** (creates both tables; refuses to run if either already exists):
+```bash
+python scripts/publish_almanack_scores.py --bootstrap            # preview
+python scripts/publish_almanack_scores.py --bootstrap --apply    # create
+```
+The account needs CREATE permission on `syn26338068`. It creates `ToolSustainabilityScores` (empty) and
+`ToolSustainabilityMetricsConfig` (copied from `syn68722545`), and prints the new ids to hardcode as
+`SCORES_TABLE_ID` and `METRICS_TABLE_ID` in the script.
+
+**Every run** replaces the rows in the scores table only:
+```bash
+python scripts/publish_almanack_scores.py out/scores_to_publish.csv           # preview
+python scripts/publish_almanack_scores.py out/scores_to_publish.csv --apply   # write
+```
+It follows `tool_scoring.py`'s `store_results_to_synapse`: snapshot, delete rows, write, snapshot. The first
+snapshot raises on failure, so nothing is deleted without a restore point. It refuses to publish rows without a
+`resourceId`, and refuses to replace a populated table with zero rows. The Metrics Config table is never touched.
+
+## Workflow
+`.github/workflows/score-computational-tools.yml` computes and publishes in one run. It is separate from
+`score-tools.yml` so a failure here (Almanack install, ecosyste.ms rate limits) cannot affect
+`ToolCompletenessScores`, which the FinalMV joins. Triggers:
+- after a successful "Upsert Tools to Synapse" run on `main`, so new computational tools get scored when they land
+- monthly (the 1st, 09:00 UTC), because scores change as maintainers change their repos
+- manual (`workflow_dispatch`), with an `apply` option; unchecked is a dry run
+
+It needs `SYNAPSE_AUTH_TOKEN` and the built-in `GITHUB_TOKEN`, and uploads `out/` as a run artifact.
 
 ## Not included yet
-- A workflow to run this on a schedule.
 - Portal changes to display the scorecard (needs a PORTALS ticket).
 - The NF database currently has few computational tools (3 at time of writing, 2 with a GitHub repo).
 
