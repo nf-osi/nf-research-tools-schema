@@ -1,0 +1,92 @@
+name: Score Computational Tools (Almanack)
+
+# Scores computational tools with the Software Gardening Almanack and replaces the rows in
+# ToolSustainabilityScores. Kept separate from score-tools.yml on purpose: this run installs the
+# Almanack from GitHub and hits ecosyste.ms rate limits, so a failure here must not touch
+# ToolCompletenessScores (syn71218777), which the FinalMV (syn51730943) joins.
+# See docs/COMPUTATIONAL_TOOL_SCORES.md.
+
+on:
+  # New computational tools get scored when they land, the same way update-observation-schema.yml
+  # follows the upsert. Rescoring every tool each time is cheap at this size.
+  workflow_run:
+    workflows: ["Upsert Tools to Synapse"]
+    types:
+      - completed
+    branches:
+      - main
+  # Scores drift: the Almanack's checks read the repo's current state (README, license,
+  # contributing guide, citation file, ...), and maintainers change those.
+  schedule:
+    - cron: '0 9 1 * *'  # 9am UTC on the 1st of each month
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: 'Write to Synapse (unchecked = dry run: compute and preview only)'
+        type: boolean
+        default: true
+
+concurrency:
+  group: score-computational-tools
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  score:
+    # workflow_run fires on any completion; only follow successful upserts.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'  # the Almanack needs Python <3.14
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          # The PyPI almanack release is a placeholder without almanack.table(); install from GitHub.
+          pip install git+https://github.com/software-gardening/almanack.git pandas pyarrow 'synapseclient<5'
+
+      - name: Compute Almanack scores
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SYNAPSE_AUTH_TOKEN: ${{ secrets.SYNAPSE_AUTH_TOKEN }}
+        run: python scripts/compute_almanack_scores.py --from-synapse --out out/
+
+      - name: Publish scores to Synapse
+        env:
+          SYNAPSE_AUTH_TOKEN: ${{ secrets.SYNAPSE_AUTH_TOKEN }}
+        run: |
+          # Scheduled and workflow_run runs always write; a manual run can choose a dry run.
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.apply }}" != "true" ]; then
+            python scripts/publish_almanack_scores.py out/scores_to_publish.csv
+          else
+            python scripts/publish_almanack_scores.py out/scores_to_publish.csv --apply
+          fi
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: almanack-scores
+          path: out/
+          retention-days: 30
+
+      - name: Create workflow summary
+        if: always()
+        run: |
+          echo "## Computational Tool Scores" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Run Date:** $(date)" >> $GITHUB_STEP_SUMMARY
+          if [ -f out/almanack_scores.csv ]; then
+            echo '```' >> $GITHUB_STEP_SUMMARY
+            python -c 'import pandas as pd; print(pd.read_csv("out/almanack_scores.csv")[["tool", "status", "almanack_score"]].to_string(index=False))' >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+          fi

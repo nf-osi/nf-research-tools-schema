@@ -235,6 +235,19 @@ These workflows support the main sequence but run independently:
 
 ---
 
+### Score Computational Tools (score-computational-tools.yml)
+
+**Purpose**: Score computational tools with the Software Gardening Almanack and replace the rows in the
+`ToolSustainabilityScores` table (separate from `score-tools.yml` so Almanack/ecosyste.ms failures can't touch
+`ToolCompletenessScores`). See [`docs/COMPUTATIONAL_TOOL_SCORES.md`](../../docs/COMPUTATIONAL_TOOL_SCORES.md)
+
+**Trigger**:
+- After `upsert-tools.yml` completes successfully on main
+- Monthly (1st, 9 AM UTC), since scores change as repos change
+- Manual: workflow_dispatch (`apply` option; unchecked = dry run)
+
+---
+
 ### Publish Schema Visualization (publish-schema-viz.yml)
 
 **Purpose**: Generate and publish interactive schema visualization
