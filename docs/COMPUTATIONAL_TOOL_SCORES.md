@@ -86,12 +86,21 @@ undercounted for repos with longer histories. They only feed those summary colum
 `repo-almanack-score` use commit history, so the score, descriptor and published table are unaffected.
 
 ### Known issue: scores depend on ecosyste.ms
-The Almanack fetches stars, forks, license and language from ecosyste.ms. When it returns HTTP 429 those metrics
-silently come back empty and the score drops (the same repo has scored 6/11, then 4/11). The script retries up to
-3 times, sets `remote_metrics_ok`, and marks affected rows in `status`. Those rows are excluded from
-`scores_to_publish.csv` and listed in `retain_previous.csv`. Because each publish replaces all rows, publishing
-keeps the previous row for those tools, so a rate-limited run never drops a scorecard. A tool with no previous
-row simply has none until a later run succeeds. This is not caused by `GITHUB_TOKEN`.
+The Almanack fetches repo metadata (stars, forks, license, whether issues and pull requests are enabled) from
+ecosyste.ms. When it returns HTTP 429 those values silently come back empty. Two of the 11 checks
+(`repo-uses-issues` and `repo-pull-requests-enabled`) then fail, so the score drops by about two checks (the same
+repo has scored 5/11 clean and 3/11 throttled). The Almanack itself only retries a 429 for a few seconds.
+
+What the scripts do about it:
+- **Pacing:** `--pause` (default 10s) between repos, so requests don't arrive in a burst.
+- **Retries:** each tool is retried up to 3 times 30s apart, then tools still throttled get one more pass after
+  `--retry-wait` (default 120s). `--retry-passes 0` disables the extra pass.
+- **Flagging:** tools still throttled are marked in `status` (`remote_metrics_ok` false) and excluded from
+  `scores_to_publish.csv`; they are listed in `retain_previous.csv`.
+- **Never dropping a scorecard:** because each publish replaces all rows, publishing keeps the previous row for
+  the tools in `retain_previous.csv`. A tool with no previous row has none until a later run succeeds.
+
+This is not caused by `GITHUB_TOKEN` (same result with and without it).
 
 ## 2. Publish to Synapse
 Everything is a dry run unless `--apply` is passed.

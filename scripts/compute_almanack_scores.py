@@ -128,6 +128,7 @@ def run_one(tool, url, workdir, outdir, resource_id=None, resource_name=None):
         row["status"] = "skipped: no GitHub repo URL"
         return row
     dest = Path(workdir) / f"{gh[0]}__{gh[1]}"
+    shutil.rmtree(dest, ignore_errors=True)  # a retry pass reuses workdir; git refuses a non-empty target
     try:
         # Depth is deliberately not 1, but 500 undercounts commits/days of development on longer
         # histories. Only the summary columns use those, not the 11 checks behind the score.
@@ -161,6 +162,12 @@ def main():
     src.add_argument("--from-synapse", metavar="TABLE_ID", nargs="?", const=TABLE_ID)
     src.add_argument("--urls", help="comma-separated GitHub URLs")
     ap.add_argument("--out", default="out")
+    # ecosyste.ms throttles bursts, and a throttled tool scores ~2 checks too low, so pace the
+    # requests and give throttled tools one more try after a delay.
+    ap.add_argument("--pause", type=float, default=10, help="seconds between repos (default 10)")
+    ap.add_argument("--retry-passes", type=int, default=1,
+                    help="extra passes over tools whose remote metrics came back empty (default 1; 0 disables)")
+    ap.add_argument("--retry-wait", type=float, default=120, help="seconds before each extra pass (default 120)")
     args = ap.parse_args()
 
     outdir = Path(args.out)
@@ -174,8 +181,26 @@ def main():
 
     workdir = tempfile.mkdtemp(prefix="almanack_")
     try:
-        rows = [run_one(r.tool, r.url, workdir, outdir, r.resourceId, r.resourceName)
-                for r in tools.itertuples()]
+        records = list(tools.itertuples())
+        rows, ran = [], False
+        for r in records:
+            if ran and args.pause and parse_github(r.url):
+                time.sleep(args.pause)
+            rows.append(run_one(r.tool, r.url, workdir, outdir, r.resourceId, r.resourceName))
+            ran = ran or bool(parse_github(r.url))
+        for _ in range(args.retry_passes):
+            todo = [i for i, row in enumerate(rows) if row["status"] == STATUS_REMOTE_MISSING]
+            if not todo:
+                break
+            print(f"{len(todo)} tool(s) throttled; retrying in {args.retry_wait:g}s", flush=True)
+            time.sleep(args.retry_wait)
+            for n, i in enumerate(todo):
+                if n and args.pause:
+                    time.sleep(args.pause)
+                r = records[i]
+                retry = run_one(r.tool, r.url, workdir, outdir, r.resourceId, r.resourceName)
+                if retry["status"] == "ok":  # a retry may only improve a row, never replace it with an error
+                    rows[i] = retry
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
 

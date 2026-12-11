@@ -198,3 +198,90 @@ def test_compute_with_nothing_scoreable_writes_empty_outputs(tmp_path, monkeypat
     assert list(pd.read_csv(out / "scores_to_publish.csv").columns) == publish.SCORES_NAMES
     assert len(pd.read_csv(out / "scores_to_publish.csv")) == 0
     assert len(pd.read_csv(out / "retain_previous.csv")) == 0
+
+
+# --- pacing and second pass for ecosyste.ms throttling ---
+
+def _fake_run_one(script, sleeps):
+    """run_one stand-in: `script` maps repo name -> list of statuses returned on successive calls."""
+    calls = {}
+
+    def fake(tool, url, workdir, outdir, resource_id=None, resource_name=None):
+        n = calls[tool] = calls.get(tool, 0) + 1
+        status = script[tool][min(n - 1, len(script[tool]) - 1)]
+        row = {"resourceId": resource_id, "resourceName": resource_name, "tool": tool,
+               "sourceRepository": url, "status": status}
+        if status != "skipped":
+            row.update(CloneRepository=True, CheckReadme=True, CheckDependencies=False, CheckTests=False,
+                       almanack_score=6 / 11, checks_passed=6, checks_total=11)
+        return row
+
+    return fake, calls
+
+
+def _run_main(monkeypatch, tmp_path, urls, script, *extra):
+    sleeps = []
+    fake, calls = _fake_run_one(script, sleeps)
+    monkeypatch.setattr(scores, "run_one", fake)
+    monkeypatch.setattr(scores.time, "sleep", sleeps.append)
+    monkeypatch.setattr(sys, "argv", ["x", "--urls", ",".join(urls), "--out", str(tmp_path), *extra])
+    scores.main()
+    return sleeps, calls
+
+
+def test_second_pass_rescues_a_throttled_tool(monkeypatch, tmp_path):
+    ok, bad = "ok", scores.STATUS_REMOTE_MISSING
+    sleeps, calls = _run_main(monkeypatch, tmp_path, ["https://github.com/o/a", "https://github.com/o/b"],
+                              {"a": [ok], "b": [bad, ok]})
+    assert calls == {"a": 1, "b": 2}
+    assert sorted(pd.read_csv(tmp_path / "scores_to_publish.csv").toolName) == ["a", "b"]
+    assert len(pd.read_csv(tmp_path / "retain_previous.csv")) == 0
+    assert sleeps == [10, 120]  # pause between the two repos, then the wait before the second pass
+
+
+def test_still_throttled_after_second_pass_is_flagged_not_published(monkeypatch, tmp_path):
+    bad = scores.STATUS_REMOTE_MISSING
+    # Keeps the reviewer's guarantee: excluded from the publish file, listed so publishing keeps the old row.
+    _run_main(monkeypatch, tmp_path, ["https://github.com/o/a"], {"a": [bad]})
+    assert len(pd.read_csv(tmp_path / "scores_to_publish.csv")) == 0
+    assert list(pd.read_csv(tmp_path / "almanack_scores.csv").status) == [bad]
+
+
+def test_retry_passes_zero_disables_second_pass(monkeypatch, tmp_path):
+    sleeps, calls = _run_main(monkeypatch, tmp_path, ["https://github.com/o/a"],
+                              {"a": [scores.STATUS_REMOTE_MISSING, "ok"]}, "--retry-passes", "0")
+    assert calls == {"a": 1} and sleeps == []
+
+
+def test_no_pause_before_first_repo_or_around_skipped_ones(monkeypatch, tmp_path):
+    sleeps, _ = _run_main(monkeypatch, tmp_path,
+                          ["https://gitlab.com/o/skip", "https://github.com/o/a"],
+                          {"skip": ["skipped"], "a": ["ok"]})
+    assert sleeps == []
+
+
+def test_run_one_can_rerun_in_the_same_workdir(monkeypatch, tmp_path):
+    """The second pass reuses workdir; the clone target must not already exist (git refuses)."""
+    def fake_git(cmd, **kw):
+        target = Path(cmd[-1])
+        assert not target.exists(), "clone target left over from the previous pass"
+        target.mkdir()
+        (target / "README.md").write_text("x")
+
+    metrics = [{"name": "repo-stargazers-count", "result": 1},
+               {"name": "repo-almanack-score", "result": {"almanack-score": 0.5, "almanack-score-numerator": 5,
+                                                          "almanack-score-denominator": 10}}]
+    monkeypatch.setattr(scores.subprocess, "run", fake_git)
+    monkeypatch.setattr(scores, "table_with_retry", lambda path: (metrics, {m["name"]: m["result"] for m in metrics}, True))
+    work, out = tmp_path / "w", tmp_path / "o"
+    work.mkdir(), out.mkdir()
+    for _ in range(2):
+        assert scores.run_one("t", "https://github.com/o/t", work, out)["status"] == "ok"
+
+
+def test_failed_retry_keeps_the_throttled_row_so_the_old_scorecard_survives(monkeypatch, tmp_path):
+    bad = scores.STATUS_REMOTE_MISSING
+    _run_main(monkeypatch, tmp_path, ["https://github.com/o/a"], {"a": [bad, "error: clone failed"]})
+    df = pd.read_csv(tmp_path / "almanack_scores.csv")
+    assert list(df.status) == [bad]  # not replaced by the retry's error
+    assert len(pd.read_csv(tmp_path / "retain_previous.csv", dtype=str)) == 1  # so publishing keeps the old row
