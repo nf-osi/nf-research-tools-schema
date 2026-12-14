@@ -292,3 +292,22 @@ def test_failed_retry_keeps_the_throttled_row_so_the_old_scorecard_survives(monk
     df = pd.read_csv(tmp_path / "almanack_scores.csv")
     assert list(df.status) == [bad]  # not replaced by the retry's error
     assert len(pd.read_csv(tmp_path / "retain_previous.csv", dtype=str)) == 1  # so publishing keeps the old row
+
+
+def test_user_agent_is_set_for_ecosystems_hosts_only(monkeypatch):
+    requests = pytest.importorskip("requests")
+    seen = []
+    monkeypatch.setattr(requests.Session, "request",
+                        lambda self, method, url, **kw: seen.append((url, kw.get("headers"))))
+    scores.identify_to_ecosystems()
+    scores.identify_to_ecosystems()  # idempotent: must not double-wrap
+    s = requests.Session()
+    s.request("GET", "https://repos.ecosyste.ms/api/v1/repositories/lookup", headers={"accept": "application/json"})
+    s.request("GET", "https://packages.ecosyste.ms/api/v1/packages/lookup")
+    s.request("GET", "https://api.github.com/repos/o/r", headers={"Authorization": "Bearer secret"})
+    s.request("GET", "https://notecosyste.ms/x")
+    eco, pkg, gh, lookalike = seen
+    assert eco[1] == {"accept": "application/json", "User-Agent": scores.USER_AGENT}
+    assert pkg[1] == {"User-Agent": scores.USER_AGENT}
+    assert gh[1] == {"Authorization": "Bearer secret"}  # untouched: nothing added, token not altered
+    assert lookalike[1] is None

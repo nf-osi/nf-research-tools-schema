@@ -23,10 +23,15 @@ import tempfile
 import time
 import warnings
 from pathlib import Path
+from urllib.parse import urlparse
 
 import pandas as pd
 
 TABLE_ID = "syn73709226"
+# ecosyste.ms throttles by client identity. The Almanack sends the default "python-requests" User-Agent,
+# a bucket shared with every Python user that is often already drained (about 4 in 10 requests got a 429
+# in testing; 0 in 20 with a descriptive name), which silently drops 2 of the 11 checks.
+USER_AGENT = "nf-research-tools-schema-almanack-scoring/1.0 (+https://github.com/nf-osi/nf-research-tools-schema)"
 EXPECTED_CHECKS = 11  # boolean checks behind repo-almanack-score at the time the cutoffs were set
 STATUS_REMOTE_MISSING = "ok: remote metrics missing, score understated"
 RESULT_COLUMNS = ["CloneRepository", "CheckReadme", "CheckDependencies", "CheckTests",
@@ -67,6 +72,24 @@ DEP_FILES = [
     "pom.xml", "build.gradle", "settings.gradle", "DESCRIPTION", "renv.lock",
     "Cargo.toml", "Cargo.lock", "Gemfile", "Gemfile.lock", "go.mod", "go.sum",
 ]
+
+
+def identify_to_ecosystems():
+    """Send USER_AGENT on requests to *.ecosyste.ms only (the Almanack offers no hook for this)."""
+    import requests
+
+    if getattr(requests.Session.request, "_identifies_to_ecosystems", False):
+        return
+    original = requests.Session.request
+
+    def request(self, method, url, **kwargs):
+        host = urlparse(str(url)).hostname or ""
+        if host == "ecosyste.ms" or host.endswith(".ecosyste.ms"):
+            kwargs["headers"] = {**(kwargs.get("headers") or {}), "User-Agent": USER_AGENT}
+        return original(self, method, url, **kwargs)
+
+    request._identifies_to_ecosystems = True
+    requests.Session.request = request
 
 
 def descriptor(checks_passed, checks_total):
@@ -172,6 +195,7 @@ def main():
 
     outdir = Path(args.out)
     outdir.mkdir(parents=True, exist_ok=True)
+    identify_to_ecosystems()
     if args.urls:
         urls = args.urls.split(",")
         tools = pd.DataFrame({"resourceId": None, "resourceName": None,
