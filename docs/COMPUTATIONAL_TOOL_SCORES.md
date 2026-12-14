@@ -77,7 +77,12 @@ The "full report" link on the CCKP page is portal UI code, not data, so it needs
 rather than a column.
 
 Differences from CCKP to confirm with them:
-- Descriptor cutoffs are inferred from CCKP's published data; no tool has reached Stable, so 11/11 is assumed.
+- **Descriptor cutoffs.** These are fixed bands on the 11 checks. They reproduce all 291 labels in CCKP's published
+  table (`syn68561794`). Stable (11/11) has never been observed, but it is the only score above the highest observed
+  Maturing score (10/11). CCKP's own analysis script (`benchmark_analysis.py`) assigns grades by percentile rank within
+  its cohort (bottom 50% Foundational, to 75% Developing, to 90% Maturing, top 10% Stable) and does not reproduce its
+  published table (41% agreement), so the published table was evidently built with fixed bands. Percentiles are not
+  used here because a cohort of 2-3 tools has no meaningful ranking. Worth confirming with the CCKP team.
 - `CheckReadme` is README presence; CCKP derives it from a JOSS README analysis. No JOSS score is produced here.
 
 ### Clone depth

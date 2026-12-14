@@ -95,10 +95,13 @@ def identify_to_ecosystems():
 def descriptor(checks_passed, checks_total):
     """Sustainability Index label from the share of Almanack checks passed.
 
-    Cutoffs are fractions of 11 (Foundational <=5/11, Developing 6-7/11, Maturing 8-10/11, Stable
-    above), inferred from CCKP's published table; Stable (11/11) has never been observed. Confirm
-    with the CCKP team. Uses the Almanack's own denominator and warns if it is no longer 11, since
-    a release that adds or drops a check shifts what each cutoff means.
+    Cutoffs are fixed fractions of 11 (Foundational <=5/11, Developing 6-7/11, Maturing 8-10/11,
+    Stable above). They reproduce all 291 labels in CCKP's published table (syn68561794); Stable
+    (11/11) is the only score above the observed Maturing maximum of 10/11 but has itself never been
+    observed. CCKP's analysis script uses cohort percentiles instead, which does not reproduce its
+    own published table, so fixed bands are used here (a 2-3 tool cohort has no meaningful percentiles).
+    Uses the Almanack's own denominator and warns if it is no longer 11, since a release that adds or
+    drops a check shifts what each cutoff means.
     """
     if checks_total != EXPECTED_CHECKS:
         warnings.warn(
