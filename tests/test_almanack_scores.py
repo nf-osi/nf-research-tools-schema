@@ -169,6 +169,13 @@ def test_update_refuses_to_empty_a_populated_table(fake_synapseclient, tmp_path)
     assert "delete" not in syn.calls
 
 
+def test_table_ids_are_hardcoded():
+    import re
+    assert re.fullmatch(r"syn\d+", publish.SCORES_TABLE_ID)
+    assert re.fullmatch(r"syn\d+", publish.METRICS_TABLE_ID)
+    assert publish.SCORES_TABLE_ID != publish.METRICS_TABLE_ID
+
+
 def test_update_requires_bootstrapped_table_id(fake_synapseclient, monkeypatch, tmp_path):
     monkeypatch.setattr(publish, "SCORES_TABLE_ID", None)
     with pytest.raises(SystemExit, match="--bootstrap"):

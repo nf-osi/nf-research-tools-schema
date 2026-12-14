@@ -21,10 +21,10 @@ Both live in NF Research Tools Central (`syn26338068`), alongside `ToolCompleten
 | `ToolSustainabilityScores` | Every run replaces its rows | One row per scored tool (below) |
 | `ToolSustainabilityMetricsConfig` | Bootstrap only | Our own copy of CCKP's label/tooltip text table (`syn68722545`); after bootstrap it is ours to edit in Synapse and runs never touch it |
 
-Table ids: `ToolSustainabilityScores` = _set after bootstrap_, `ToolSustainabilityMetricsConfig` = _set after
-bootstrap_ (hardcoded as `SCORES_TABLE_ID` / `METRICS_TABLE_ID` in `publish_almanack_scores.py`, the same way
+Table ids: `ToolSustainabilityScores` = `syn79109348`, `ToolSustainabilityMetricsConfig` = `syn79109349`
+(hardcoded as `SCORES_TABLE_ID` / `METRICS_TABLE_ID` in `publish_almanack_scores.py`, the same way
 `tool_scoring.py` hardcodes `syn71218777`). These are standalone tables, not inputs to the FinalMV
-(`syn51730943`).
+(`syn51730943`). The bootstrap has already been run (2026-12-14); it refuses to run again.
 
 ## Setup
 The Almanack requires Python >=3.10,<3.14. The PyPI `almanack` release is a placeholder without
@@ -110,9 +110,9 @@ Everything is a dry run unless `--apply` is passed.
 python scripts/publish_almanack_scores.py --bootstrap            # preview
 python scripts/publish_almanack_scores.py --bootstrap --apply    # create
 ```
-The account needs CREATE permission on `syn26338068`. It creates `ToolSustainabilityScores` (empty) and
-`ToolSustainabilityMetricsConfig` (copied from `syn68722545`), and prints the new ids to hardcode as
-`SCORES_TABLE_ID` and `METRICS_TABLE_ID` in the script.
+Already done once; shown for reference. The account needs CREATE permission on `syn26338068`. It creates `ToolSustainabilityScores` (empty) and
+`ToolSustainabilityMetricsConfig` (copied from `syn68722545`), and prints the new ids, which are
+hardcoded as `SCORES_TABLE_ID` and `METRICS_TABLE_ID` in the script.
 
 **Every run** replaces the rows in the scores table only:
 ```bash

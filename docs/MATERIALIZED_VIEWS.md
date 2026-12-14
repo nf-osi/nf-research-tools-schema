@@ -115,6 +115,17 @@ documented from the opposite direction (looking up a single `resourceId`
 rather than tracing the MV graph) in
 `skills/tool-database-lookup/SKILL.md`.
 
+## Standalone tables (not read by any MV)
+
+Written by automation and queried directly by the portal; they are not inputs to FinalMV or any other MV.
+
+| Table | Synapse ID | Purpose |
+|---|---|---|
+| ToolSustainabilityScores | `syn79109348` | Almanack sustainability score per computational tool (Sustainability Index + clone/README/dependency/test checks), keyed by `resourceId`. Rows are replaced on each run of `score-computational-tools.yml` |
+| ToolSustainabilityMetricsConfig | `syn79109349` | Labels and tooltip text for the scorecard; our own copy of CCKP's table (`syn68722545`), copied once at bootstrap and edited in Synapse afterwards. Runs never touch it |
+
+See [`COMPUTATIONAL_TOOL_SCORES.md`](COMPUTATIONAL_TOOL_SCORES.md).
+
 **Not read by any current production MV:** `syn26450069` (legacy
 `Resource` table) — retired in the 2026-08 LinkML migration, see
 `MIGRATION.md`. Don't add a new dependency on it.

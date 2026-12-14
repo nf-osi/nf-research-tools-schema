@@ -26,8 +26,8 @@ from pathlib import Path
 import pandas as pd
 
 PARENT_ID = "syn26338068"  # Neurofibromatosis Research Tools Central
-SCORES_TABLE_ID = None     # set after --bootstrap
-METRICS_TABLE_ID = None    # set after --bootstrap
+SCORES_TABLE_ID = "syn79109348"   # created by --bootstrap (2026-12-14)
+METRICS_TABLE_ID = "syn79109349"  # created by --bootstrap; runs never touch it
 SCORES_TABLE_NAME = "ToolSustainabilityScores"
 METRICS_TABLE_NAME = "ToolSustainabilityMetricsConfig"
 METRICS_SOURCE_ID = "syn68722545"  # CCKP's label/tooltip table, copied once at bootstrap
