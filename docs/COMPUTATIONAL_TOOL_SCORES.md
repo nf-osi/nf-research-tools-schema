@@ -91,7 +91,18 @@ ecosyste.ms. When it returns HTTP 429 those values silently come back empty. Two
 (`repo-uses-issues` and `repo-pull-requests-enabled`) then fail, so the score drops by about two checks (the same
 repo has scored 5/11 clean and 3/11 throttled). The Almanack itself only retries a 429 for a few seconds.
 
-What the scripts do about it:
+**Root cause:** ecosyste.ms throttles by client identity, and the Almanack identifies itself only as the default
+`python-requests` User-Agent, a bucket shared with every Python user that is often already drained. In testing,
+4 of 10 requests with that User-Agent got a 429 (rate-limit remaining 0), against 0 of 20 with a descriptive client
+name or `curl`. `compute_almanack_scores.py` therefore sends a descriptive User-Agent (`USER_AGENT`, naming this
+repo and containing no personal contact details) on requests to `*.ecosyste.ms` only; other hosts and headers are
+untouched. After this change, four consecutive full runs scored both tools cleanly with identical scores
+(about 17 seconds each), where previously most runs were throttled.
+
+ecosyste.ms also documents a "polite pool" for clients that identify themselves with a contact email. We haven't
+needed it. If throttling returns, that and their paid plans are the next options.
+
+The remaining safeguards, in case it does:
 - **Pacing:** `--pause` (default 10s) between repos, so requests don't arrive in a burst.
 - **Retries:** each tool is retried up to 3 times 30s apart, then tools still throttled get one more pass after
   `--retry-wait` (default 120s). `--retry-passes 0` disables the extra pass.
