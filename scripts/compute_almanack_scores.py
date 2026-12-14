@@ -249,9 +249,12 @@ def main():
         "AlmanackScoreDescriptor": [descriptor(p, t) for p, t in zip(ok["checks_passed"], ok["checks_total"])],
     })
     pub.to_csv(outdir / "scores_to_publish.csv", index=False)
-    # Tools throttled this run: publish keeps their previous row instead of dropping the scorecard.
-    df.loc[df["status"] == STATUS_REMOTE_MISSING, ["resourceId"]].to_csv(
-        outdir / "retain_previous.csv", index=False)
+    # Tools throttled or errored (clone timeout, Almanack exception) this run: publish keeps their previous row
+    # instead of dropping the scorecard. Skipped tools (no GitHub URL) and rows without a resourceId still drop out.
+    status = df["status"].fillna("")
+    retain = df[(status == STATUS_REMOTE_MISSING) | status.str.startswith("error:")]
+    retain = retain[retain["resourceId"].notna() & (retain["resourceId"].astype(str).str.strip() != "")]
+    retain[["resourceId"]].to_csv(outdir / "retain_previous.csv", index=False)
     print(df[["tool", "status", "almanack_score", "checks_passed", "checks_total"]].to_string(index=False))
 
 

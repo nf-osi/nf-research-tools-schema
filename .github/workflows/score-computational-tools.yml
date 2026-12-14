@@ -52,7 +52,9 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           # The PyPI almanack release is a placeholder without almanack.table(); install from GitHub.
-          pip install git+https://github.com/software-gardening/almanack.git pandas pyarrow 'synapseclient<5'
+          # Pinned to the commit the published scores were computed with (docs/COMPUTATIONAL_TOOL_SCORES.md,
+          # "Pinned Almanack version"), so an upstream change to a check can't shift scores unnoticed.
+          pip install git+https://github.com/software-gardening/almanack.git@212571d88af1a0b00c593d31027edd2829795b39 pandas pyarrow 'synapseclient<5'
 
       - name: Compute Almanack scores
         env:

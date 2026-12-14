@@ -286,9 +286,32 @@ def test_run_one_can_rerun_in_the_same_workdir(monkeypatch, tmp_path):
         assert scores.run_one("t", "https://github.com/o/t", work, out)["status"] == "ok"
 
 
+def test_errored_tools_with_a_resource_id_are_retained_but_skipped_ones_are_not(monkeypatch, tmp_path):
+    fake, _ = _fake_run_one({"boom": ["error: clone timed out"], "nogh": ["skipped"], "fine": ["ok"],
+                             "noid": ["error: boom"]}, [])
+    monkeypatch.setattr(scores, "run_one", fake)
+    monkeypatch.setattr(scores.time, "sleep", lambda s: None)
+    tools = pd.DataFrame({"resourceId": ["id-boom", "id-nogh", "id-fine", None],
+                          "resourceName": ["boom", "nogh", "fine", "noid"],
+                          "tool": ["boom", "nogh", "fine", "noid"],
+                          "url": ["https://github.com/o/boom", "https://example.com/x",
+                                  "https://github.com/o/fine", "https://github.com/o/noid"]})
+    monkeypatch.setattr(scores, "tools_from_synapse", lambda table_id: tools)
+    monkeypatch.setattr(sys, "argv", ["x", "--from-synapse", "--out", str(tmp_path), "--retry-passes", "0"])
+    scores.main()
+    kept = pd.read_csv(tmp_path / "retain_previous.csv", dtype=str)
+    assert list(kept.resourceId) == ["id-boom"]  # not skipped, not ok, not the one without a resourceId
+
+
 def test_failed_retry_keeps_the_throttled_row_so_the_old_scorecard_survives(monkeypatch, tmp_path):
     bad = scores.STATUS_REMOTE_MISSING
-    _run_main(monkeypatch, tmp_path, ["https://github.com/o/a"], {"a": [bad, "error: clone failed"]})
+    fake, _ = _fake_run_one({"a": [bad, "error: clone failed"]}, [])
+    monkeypatch.setattr(scores, "run_one", fake)
+    monkeypatch.setattr(scores.time, "sleep", lambda s: None)
+    monkeypatch.setattr(scores, "tools_from_synapse", lambda table_id: pd.DataFrame({
+        "resourceId": ["id-a"], "resourceName": ["a"], "tool": ["a"], "url": ["https://github.com/o/a"]}))
+    monkeypatch.setattr(sys, "argv", ["x", "--from-synapse", "--out", str(tmp_path)])
+    scores.main()
     df = pd.read_csv(tmp_path / "almanack_scores.csv")
     assert list(df.status) == [bad]  # not replaced by the retry's error
     assert len(pd.read_csv(tmp_path / "retain_previous.csv", dtype=str)) == 1  # so publishing keeps the old row

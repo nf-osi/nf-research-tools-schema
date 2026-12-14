@@ -28,11 +28,20 @@ Table ids: `ToolSustainabilityScores` = `syn79109348`, `ToolSustainabilityMetric
 
 ## Setup
 The Almanack requires Python >=3.10,<3.14. The PyPI `almanack` release is a placeholder without
-`almanack.table()`, so install it from GitHub:
+`almanack.table()`, so install it from GitHub, pinned to the commit the workflow uses:
 ```bash
-pip install git+https://github.com/software-gardening/almanack.git pandas pyarrow synapseclient
+pip install git+https://github.com/software-gardening/almanack.git@212571d88af1a0b00c593d31027edd2829795b39 pandas pyarrow synapseclient
 export GITHUB_TOKEN=...    # avoids GitHub API rate limits
 ```
+
+### Pinned Almanack version
+The workflow installs the Almanack at a fixed commit (`212571d88`, version `0.1.18.dev44`, which is
+44 commits past the v0.1.17 release), the same one the published rows were computed with (see the
+`almanack_version` column of `almanack_scores.csv`). Without a pin, each monthly run would install whatever is on
+`main`, and an upstream change to a check could move every score with no change on our side; the
+denominator warning only catches added or removed checks. Bumping the pin is a deliberate change: update the
+commit in `.github/workflows/score-computational-tools.yml` and the command above, run the compute step, review
+how the scores moved, and note it in the PR.
 Synapse access uses your Synapse credentials (e.g. `~/.synapseConfig` or `SYNAPSE_AUTH_TOKEN`).
 The Almanack is imported lazily, so the offline tests (`tests/test_almanack_scores.py`) run without it.
 
@@ -53,7 +62,7 @@ not kept up to date, so regenerate it with the command above. Outputs in `out/`:
 | `almanack_scores.csv` | One row per tool: status, composite score, checks passed/total, summary metrics, the four binary checks |
 | `<owner>__<repo>_almanack.json` | Full raw Almanack output per tool (owner included so same-named repos can't collide) |
 | `scores_to_publish.csv` | Publishable rows in CCKP's table format plus `resourceId`/`resourceName` (below) |
-| `retain_previous.csv` | `resourceId`s whose remote metrics came back empty this run; publishing keeps their previous row |
+| `retain_previous.csv` | `resourceId`s that were throttled or errored this run; publishing keeps their previous row |
 
 ## What gets published
 `scores_to_publish.csv` matches CCKP's toolkit table (`syn68561794`) plus `resourceId` and `resourceName`, so
@@ -114,7 +123,9 @@ The remaining safeguards, in case it does:
 - **Flagging:** tools still throttled are marked in `status` (`remote_metrics_ok` false) and excluded from
   `scores_to_publish.csv`; they are listed in `retain_previous.csv`.
 - **Never dropping a scorecard:** because each publish replaces all rows, publishing keeps the previous row for
-  the tools in `retain_previous.csv`. A tool with no previous row has none until a later run succeeds.
+  the tools in `retain_previous.csv`. That list covers tools that were throttled and tools whose run errored
+  (clone timeout, an exception from the Almanack) and that have a `resourceId`. Tools with no GitHub URL, or
+  that are no longer in `syn73709226`, still drop out. A tool with no previous row has none until a later run succeeds.
 
 This is not caused by `GITHUB_TOKEN` (same result with and without it).
 
